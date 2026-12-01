@@ -4,7 +4,7 @@ A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Anal
 
 Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
 
-> Status: v0.2.5. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+> Status: v0.3.0. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
 
 ## Contents
 
@@ -46,7 +46,7 @@ Four stages. Each one saves its result to disk before the next depends on it.
 
 1. **Design baseline.** Identifies the components from structure, **pauses for you to confirm the list**, then reads selectively (never every file) and builds `design.md` / `design.json`: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows. Before assigning work it inventories every executable entry point (mains, workers, bootstraps, launch scripts, service definitions, deployment tasks) so that each independently launched process becomes its own runtime component, even when several share a module or ZIP. Runtime infrastructure (databases, cache clusters, brokers, external services) appears as distinct nodes with evidence-cited edges, separate from shared code libraries, and diagrams are reconciled against the structured data.
 2. **Deployment topology.** Reads Dockerfiles, Kubernetes/OpenShift manifests, Helm, Kustomize, Terraform and similar, CI/CD pipelines and environment config. Maps each component to its artifact, deployable unit and runtime placement (replicas, probes, zones, shared infrastructure), including when the code, the chart and the environment values live in different repos. It also records, per unit, the multi-region/zone and CI/CD posture. Writes `topology.md` / `topology.json`.
-3. **FMEA.** For each component, critical flow and shared-infrastructure element, lists failure modes with causes, local and system effects, existing prevention and detection controls, and Severity / Occurrence / Detection ratings. Computes RPN (S x O x D) and flags anything with severity of 9 or more regardless of RPN. Proposes specific actions.
+3. **FMEA.** A component and deployed-artefact level analysis. For each runtime, critical interface and infrastructure instance, lists how it can fail to do its job (unavailable, degraded, wrong or stale, duplicated, lost, stuck, fails to recover), with causes, local and system effects, blast radius, recovery mode, existing prevention and detection controls, and Severity / Occurrence / Detection ratings. Computes RPN (S x O x D) and flags anything with severity of 9 or more regardless of RPN. Proposes specific actions. Code defects are not FMEA findings: they are listed unrated in an appendix. See "How the FMEA is scoped" below.
 4. **Report.** Renders `fmea-report.md` and `fmea.csv` from the saved data.
 
 Because the stages save their interpretation (`design.json`, `topology.json`, `fmea-rows.json`), later stages and later runs read those files instead of re-reading the source, unless something changed.
@@ -133,6 +133,16 @@ The skill does not read every file. The goal is to understand the architecture a
 5. **The FMEA works from the saved design and topology**, not from the source. It reopens code only to verify a specific citation.
 
 The trade-off is that something buried in an unread file can be missed. Gaps are recorded, and the design notes which files and searches each conclusion rests on, so you can see how it was reached. This is not a substitute for a code review.
+
+## How the FMEA is scoped
+
+The FMEA asks how each deployed runtime, interface and piece of infrastructure can fail to deliver its function, and what that does to the critical flows. It is not a code review.
+
+- **Items:** one per runtime ID (rolled up per deployable artefact in the report), one per critical interface, and one per infrastructure instance.
+- **Scope test:** a row counts only if it would show up as unavailability, degradation, wrong, duplicate, lost, stale, stuck or slow behaviour of the item, whichever line of code caused it. Bugs, code smells, validation gaps and library vulnerabilities go to an unrated appendix and are not in the CSV.
+- **Code is evidence of controls only.** Stage 1 records a resilience controls inventory per runtime (timeouts, retries, circuit breakers, idempotency, probes, limits, graceful shutdown, rehydration, config and secret handling), with citations, and `absent` is only claimed after the deploy files were searched too. The FMEA works from that inventory plus topology, not from source.
+- **Shared infrastructure is analysed once**, with a blast radius that lists every consumer. Consumers get rows only for their own behaviour when it fails.
+- **Re-running on state from an older version** runs only the controls inventory pass, retires the old rows (kept, not deleted) and redoes the FMEA and report. Components, topology, matrix and views are reused.
 
 ## Runtimes, integration matrix, views and posture
 

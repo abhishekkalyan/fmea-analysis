@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+- **FMEA is now component and deployed-artefact level, not code review.** Stage 3 items are runtimes (per runtime ID), critical interfaces and infrastructure instances. A failure mode is a failure of the item's function as seen from outside (unavailable, degraded, wrong or stale, duplicated, lost, stuck, fails to recover). A scope test and an exclusion rule keep code defects out of the rated rows.
+- Code-level findings are kept, unrated, in `code_observations[]` and a report appendix. They are not in `fmea.csv`.
+- New **resilience controls inventory** per runtime in `design.json` (`resilience_controls`: timeouts, retries, circuit breakers, idempotency, probes, limits, graceful shutdown, rehydration, config and secret handling and so on, per dependency, with citations; `absent` only after deploy files were searched too). Stage 3 subagents get a controls digest (controls joined with topology fields) and no source files.
+- Structured enumeration: per-item function statements, a failure-type grid, a catalogue by item class (service, worker, cache, database, broker, gateway, external, UI) and a topology angle (single replica or zone, region loss, rollout and rollback, probes, noisy neighbour, rotation, observability).
+- Row schema extended: `item_type`, `function`, `failure_type`, `level`, `blast_radius`, `recovery_mode`, `related_rows`. Shared-infrastructure failures are recorded once on the infrastructure item; consumers reference them and describe only their own behaviour.
+- Report: detail organised by component and interface under each deployable artefact, a component by failure-type heat map, an artefact roll-up (per runtime with roll-up per artefact), and the unrated code-observations appendix.
+- State: new `fmea_method` block (`method_version`, `design_schema`, `rows_schema`, controls inventory coverage). **Method migration**: a run on state from an older method runs only the controls inventory pass, retires old rows to `retired[]` (kept, not deleted, not in the CSV), re-runs Stage 3 and regenerates the report. Components, entry points, topology, matrix, views and posture are reused.
+- Validation checklist items 11 to 14 (scope, coverage, shared infrastructure, report consistency) and a new rule.
+
 ## 0.2.5
 - Fix: `design.md`, `topology.md` and the report could end up with no diagrams, because the Mermaid lived only in `views.json` and no rendering step or required contents were defined. Added a "Required rendering" section: each `.md` file must embed its required Mermaid diagrams (design: system component diagram, a diagram per critical flow, focused views; topology: deployment diagram and delivery-chain diagram; report: system overview, deployment overview, a risk overlay with RPN per node, and all focused views).
 - A render step now runs at each checkpoint and at stage completion, records the diagram count against the required count in `stages.<name>.render`, and re-renders from the JSON if a `.md` file is missing diagrams. Stages cannot complete without their required diagrams.
