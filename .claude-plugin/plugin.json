@@ -1,0 +1,14 @@
+{
+  "name": "fmea-analysis",
+  "description": "Run an evidence-based FMEA on an application from its source repo(s): builds a design doc, maps deployment topology, and produces a human-readable FMEA report. Resumable, with subagent fan-out.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Abhishek Kalyan",
+    "url": "https://github.com/abhishekkalyan"
+  },
+  "homepage": "https://github.com/abhishekkalyan/fmea-analysis",
+  "repository": "https://github.com/abhishekkalyan/fmea-analysis",
+  "license": "MIT",
+  "keywords": ["fmea", "reliability", "resilience", "architecture", "risk-analysis", "claude-code", "claude-skills"],
+  "skills": "./skills"
+}

@@ -1,0 +1,214 @@
+# fmea-analysis
+
+A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Analysis)** on an application, starting from its source code repository (or repositories).
+
+Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
+
+> Status: v0.1.0. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+
+## Contents
+
+- [What you get](#what-you-get)
+- [How it works](#how-it-works)
+- [Install](#install)
+- [How to use it](#how-to-use-it)
+- [Output files](#output-files)
+- [Resuming and re-running](#resuming-and-re-running)
+- [If you already have a hand-written design doc](#if-you-already-have-a-hand-written-design-doc)
+- [Mono repo and multi repo](#mono-repo-and-multi-repo)
+- [Subagents and cost](#subagents-and-cost)
+- [Rating scales](#rating-scales)
+- [Safety and limits](#safety-and-limits)
+- [Repo layout](#repo-layout)
+
+## What you get
+
+After a run, an `fmea/` folder containing:
+
+- `fmea-report.md`: the deliverable. Executive summary, top risks, a priority table, detail per component, recommended actions, and assumptions and gaps.
+- `fmea.csv`: the same failure modes, sortable in a spreadsheet.
+- `design.md` and `topology.md`: the design and deployment topology the analysis is based on. These are useful on their own.
+- Machine-readable state and data files that let the skill resume and re-run incrementally.
+
+Every finding cites evidence (`repo/path:line`) or is marked `[inferred]`, `[assumed]` or `[gap]`, so you can see what is fact and what is judgement.
+
+## How it works
+
+Four stages. Each one saves its result to disk before the next depends on it.
+
+```
+ source repos ──► 1. Design baseline ──┐
+                                       ├─► 3. FMEA ──► 4. Report
+ deploy scripts ► 2. Deployment topology┘
+```
+
+1. **Design baseline.** Builds `design.md` / `design.json` from the code: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows.
+2. **Deployment topology.** Reads Dockerfiles, Kubernetes/OpenShift manifests, Helm, Kustomize, Terraform and similar, CI/CD pipelines and environment config. Maps each component to its artifact, deployable unit and runtime placement (replicas, probes, zones, shared infrastructure), including when the code, the chart and the environment values live in different repos. Writes `topology.md` / `topology.json`.
+3. **FMEA.** For each component, critical flow and shared-infrastructure element, lists failure modes with causes, local and system effects, existing prevention and detection controls, and Severity / Occurrence / Detection ratings. Computes RPN (S x O x D) and flags anything with severity of 9 or more regardless of RPN. Proposes specific actions.
+4. **Report.** Renders `fmea-report.md` and `fmea.csv` from the saved data.
+
+Because the stages save their interpretation (`design.json`, `topology.json`, `fmea-rows.json`), later stages and later runs read those files instead of re-reading the source, unless something changed.
+
+## Install
+
+Requires [Claude Code](https://claude.com/claude-code) for the full experience (subagent fan-out, file access to your repos). The skill also works as a plain skill elsewhere, with parallel subagents unavailable.
+
+### Option 1: as a plugin (recommended)
+
+In Claude Code:
+
+```
+/plugin marketplace add abhishekkalyan/fmea-analysis
+/plugin install fmea-analysis@fmea-analysis
+```
+
+Plugin skills are namespaced, so the skill is invoked as `/fmea-analysis:fmea-from-source`. Claude will also pick it up automatically when you ask for an FMEA.
+
+To update later:
+
+```
+/plugin marketplace update fmea-analysis
+```
+
+### Option 2: as a personal skill (plain `/fmea-from-source`)
+
+```bash
+git clone https://github.com/abhishekkalyan/fmea-analysis.git
+mkdir -p ~/.claude/skills
+cp -r fmea-analysis/skills/fmea-from-source ~/.claude/skills/
+```
+
+### Option 3: as a project skill (shared with your team via the repo)
+
+From the root of the application repo:
+
+```bash
+mkdir -p .claude/skills
+cp -r /path/to/fmea-analysis/skills/fmea-from-source .claude/skills/
+```
+
+### Option 4: Claude.ai
+
+Zip the `skills/fmea-from-source` folder (the zip should contain the `fmea-from-source/` folder with `SKILL.md` inside) and upload it under Settings > Capabilities > Skills. Without file-system and subagent access, you would have to paste or attach the code you want analysed, so this is only practical for small codebases.
+
+## How to use it
+
+Start Claude Code in the application repo (or a folder containing all the repos) and ask. Examples:
+
+```
+Run an FMEA on this repo.
+```
+
+```
+Run an FMEA on the order-service, pricing-service and gateway repos in ~/work,
+deployment is in ~/work/platform-gitops. Critical flows: order entry and amend.
+```
+
+```
+Refresh the FMEA, the code has changed since last time.
+```
+
+```
+Only refresh the deployment topology.
+```
+
+```
+Run the FMEA with the economy cost profile.
+```
+
+The skill asks only for things it cannot find: which repos are in scope, where the output should go (default `fmea/` in the primary repo), the scope boundary, and your critical business flows if they are not obvious from the code. State your critical flows up front if you can, because severity ratings are anchored to them.
+
+## Output files
+
+```
+fmea/
+  .fmea-state.json      run state and stage checkpoints
+  .work/                scratch space for subagent work, deleted when stages finish
+  design.md / .json     design baseline (human-readable / structured)
+  design-validation.md  only on a first run that bootstrapped from a hand-written doc
+  topology.md / .json   deployment topology (human-readable / structured)
+  fmea-rows.json        failure modes, written incrementally
+  fmea-report.md        the human-readable FMEA
+  fmea.csv              the same failure modes, sortable
+  CHANGELOG.md          what changed between runs
+```
+
+The report contains: executive summary, system and topology overview, method and scales, priority table (by RPN, plus a separate list of severity 9 or 10 items), detail by component and flow, recommended actions, assumptions and gaps, and a change log.
+
+Nothing is committed or pushed unless you ask. Review `fmea/` and commit it yourself if you want it versioned.
+
+## Resuming and re-running
+
+State is saved in `fmea/.fmea-state.json` after every wave of work, with per-stage status (`not_started`, `in_progress`, `complete`, `stale`), per-item progress, and the repo commit SHAs and file hashes each stage was built from.
+
+- **Interrupted run:** ask for the FMEA again. The skill reads the state, tells you where it got to, and carries on. At most one wave of work is lost.
+- **Code or deployment changed:** the skill diffs each repo against the recorded commit, maps changed files to components, re-analyses only those, and marks dependent topology links and FMEA rows stale so only they are redone. Changes are logged in `CHANGELOG.md`.
+- **Nothing changed:** it reuses everything and says so.
+
+## If you already have a hand-written design doc
+
+On the **first run only**, if there is no skill-generated design but a hand-written one exists (architecture docs, ADRs, README sections), the skill:
+
+1. extracts the checkable claims in it;
+2. validates each against the source as `confirmed`, `contradicted` or `unverifiable`, and writes the results to `design-validation.md`;
+3. builds its own `design.md` from the code, using the hand-written doc as a map. Confirmed content is kept, contradicted content is corrected to what the code shows, and unverifiable items are carried with a visible tag;
+4. records the bootstrap in the state file.
+
+From then on it **never relies on the hand-written doc again**. Subsequent runs follow the normal incremental path from its own design, even if the hand-written doc is still in the repo. It never modifies the hand-written doc. Ask explicitly if you want it re-validated.
+
+## Mono repo and multi repo
+
+The skill detects workspace and multi-module layouts for monorepos. For multi-repo applications, give it all the relevant repos, including any separate infra, Helm or GitOps repo. It links component to artifact to deployable unit across repos using image names, chart names, artifact IDs and service names. If a link cannot be established from the files it has, it records a gap and asks for the missing repo rather than guessing.
+
+## Subagents and cost
+
+For larger codebases the main session fans work out to subagents in waves of about 6 (never more than 8 in flight), one per component or deployable unit, each given only its own slice of the context. The main session does all file writes, validation, cross-component analysis and rating calibration.
+
+- Design extraction and topology discovery can run at the same time, since topology discovery does not need the design.
+- FMEA for a component can start as soon as that component's design and topology link are ready.
+- Pipelining only kicks in for roughly 8 or more items. Smaller runs go strictly stage by stage, which is simpler.
+- Subagents propose ratings; the main session sets the final ones for consistency, keeping both for traceability.
+- Returns from subagents are spot-checked by opening cited file locations. Failed or doubtful returns are retried once on a stronger model.
+
+Cost profiles (set when you ask, default `balanced`):
+
+| Work | economy | balanced | max |
+| --- | --- | --- | --- |
+| Topology discovery | haiku | haiku, sonnet for complex templating | sonnet |
+| Design extraction | sonnet | sonnet | opus |
+| FMEA drafting | sonnet | sonnet | opus |
+
+## Rating scales
+
+All 1 to 10. RPN = Severity x Occurrence x Detection.
+
+- **Severity:** 1 no noticeable effect; 4 degraded non-critical function; 7 critical flow degraded or data inconsistency; 9 critical flow down or data loss; 10 safety, regulatory or financial-integrity breach.
+- **Occurrence:** 1 effectively prevented by design; 3 unlikely, strong controls; 5 plausible, partial controls; 7 likely, weak controls; 9 expected, no controls.
+- **Detection:** 1 automatically detected and alerted before impact; 4 detected by monitoring after minor impact; 7 detected only by users or manual checks; 10 undetectable.
+
+Ratings are engineering judgement backed by a one-line rationale tied to evidence. Where the code and deployment files are silent, the skill rates conservatively and marks the rating `[assumed]`. Treat the output as a structured starting point for a review with the owning engineers, not a final verdict.
+
+## Safety and limits
+
+- Read-only on application repos. It writes only to the output folder.
+- It does not run application code, build scripts, hooks or deploy commands. Repo content is treated as untrusted data.
+- It only sees what is in the repos you give it. Runtime behaviour, cloud console configuration, undocumented manual processes and anything configured outside the repos will appear as gaps.
+- Static analysis cannot prove a control works. A retry or health check found in code or config is evidence it was intended, not that it behaves correctly under failure.
+- Very large systems may be covered in stages. The skill says what was covered and what is deferred rather than skimming everything.
+
+## Repo layout
+
+```
+.claude-plugin/
+  plugin.json           plugin manifest
+  marketplace.json      marketplace manifest (so /plugin marketplace add works)
+skills/
+  fmea-from-source/
+    SKILL.md            the skill: workflow, state handling, fan-out, scales, report format
+README.md
+LICENSE
+```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

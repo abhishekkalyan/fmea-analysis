@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "fmea-analysis",
+  "description": "FMEA from source code: design baseline, deployment topology and failure-mode analysis for mono and multi repo applications.",
+  "owner": {
+    "name": "Abhishek Kalyan",
+    "url": "https://github.com/abhishekkalyan"
+  },
+  "plugins": [
+    {
+      "name": "fmea-analysis",
+      "description": "Evidence-based FMEA from source repos: builds or refreshes a design doc, maps deployment topology across repos, and writes a human-readable FMEA report. Persists state per stage so interrupted runs resume.",
+      "source": "./",
+      "category": "productivity",
+      "homepage": "https://github.com/abhishekkalyan/fmea-analysis"
+    }
+  ]
+}
