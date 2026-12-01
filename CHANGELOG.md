@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+- Fix: `design.md`, `topology.md` and the report could end up with no diagrams, because the Mermaid lived only in `views.json` and no rendering step or required contents were defined. Added a "Required rendering" section: each `.md` file must embed its required Mermaid diagrams (design: system component diagram, a diagram per critical flow, focused views; topology: deployment diagram and delivery-chain diagram; report: system overview, deployment overview, a risk overlay with RPN per node, and all focused views).
+- A render step now runs at each checkpoint and at stage completion, records the diagram count against the required count in `stages.<name>.render`, and re-renders from the JSON if a `.md` file is missing diagrams. Stages cannot complete without their required diagrams.
+- Clarified that the 12-node/20-edge limit applies to focused views only; overview diagrams are layered (Level 0 by domain, Level 1 per group) instead of being dropped or turned into tables.
+- Added Mermaid hygiene rules and a validation checklist item for diagram presence.
+
 ## 0.2.4
 - Added a service-to-service and service-to-infrastructure **integration matrix** to `design.md` (and a risk-focused subset in the report), projected from structured data via a new `integration_edges[]` in `design.json`. Rows carry source runtime ID, target runtime or infrastructure ID, direction, protocol/queue/topic, purpose, evidence and status/confidence. Statuses: `confirmed`, `inferred`, `gap` (known unresolved) and `not-evidenced` (not established by the inspected sources). Subagent design returns now state counterpart, direction, protocol, channel and status per interface/dependency.
 - Added **focused inbound/outbound Mermaid views** for critical flows, critical runtime roles and material FMEA exposure, generated from `design.json`, `topology.json` and `integration_edges` into a new derived `views.json`, with recorded selection rationale, omitted flows, visual grouping that preserves every runtime ID, 12-node/20-edge limits with numbered parts, and `generated_from` hashes to detect drift.

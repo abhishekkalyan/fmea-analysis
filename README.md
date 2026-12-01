@@ -4,7 +4,7 @@ A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Anal
 
 Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
 
-> Status: v0.2.4. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+> Status: v0.2.5. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
 
 ## Contents
 
