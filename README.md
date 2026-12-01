@@ -4,7 +4,7 @@ A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Anal
 
 Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
 
-> Status: v0.2.1. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+> Status: v0.2.2. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
 
 ## Contents
 
@@ -220,9 +220,18 @@ Ratings are engineering judgement backed by a one-line rationale tied to evidenc
 skills/
   fmea-from-source/
     SKILL.md            the skill: workflow, state handling, fan-out, scales, report format
+scripts/
+  check-version.py      release check: version agrees across plugin.json, SKILL.md and CHANGELOG.md
+CHANGELOG.md            release notes
 README.md
 LICENSE
 ```
+
+## Versions and releasing
+
+Every run starts by printing `fmea-from-source vX.Y.Z`, and the version is recorded in `fmea/.fmea-state.json` and in the headers of the design, topology and report. If you re-run with a newer version, the skill tells you and re-checks outputs whose format or rules changed rather than mixing versions. See [CHANGELOG.md](CHANGELOG.md).
+
+To release: bump `version` in `.claude-plugin/plugin.json`, the `metadata.version`, the `**Skill version**` line and the print line in `skills/fmea-from-source/SKILL.md`, and add a section to `CHANGELOG.md`. Then run `python3 scripts/check-version.py`, which fails if any of them disagree.
 
 ## Licence
 
