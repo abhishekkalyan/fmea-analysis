@@ -4,7 +4,7 @@ A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Anal
 
 Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
 
-> Status: v0.2.3. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+> Status: v0.2.4. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
 
 ## Contents
 
@@ -13,6 +13,7 @@ Point it at a mono repo or a set of repos. It reads the code, writes a design do
 - [Install](#install)
 - [How to use it](#how-to-use-it)
 - [Reading strategy](#reading-strategy)
+- [Runtimes, integration matrix, views and posture](#runtimes-integration-matrix-views-and-posture)
 - [Output files](#output-files)
 - [Resuming and re-running](#resuming-and-re-running)
 - [If you already have a hand-written design doc](#if-you-already-have-a-hand-written-design-doc)
@@ -28,7 +29,7 @@ After a run, an `fmea/` folder containing:
 
 - `fmea-report.md`: the deliverable. Executive summary, top risks, a priority table, detail per component, recommended actions, and assumptions and gaps.
 - `fmea.csv`: the same failure modes, sortable in a spreadsheet.
-- `design.md` and `topology.md`: the design and deployment topology the analysis is based on. These are useful on their own.
+- `design.md` and `topology.md`: the design and deployment topology the analysis is based on. These are useful on their own. They include an integration matrix, focused inbound/outbound diagrams for the critical flows and runtimes, and a multi-region/zone and CI/CD posture summary for each deployable unit.
 - Machine-readable state and data files that let the skill resume and re-run incrementally.
 
 Every finding cites evidence (`repo/path:line`) or is marked `[inferred]`, `[assumed]` or `[gap]`, so you can see what is fact and what is judgement.
@@ -43,8 +44,8 @@ Four stages. Each one saves its result to disk before the next depends on it.
  deploy scripts ► 2. Deployment topology┘
 ```
 
-1. **Design baseline.** Identifies the components from structure, **pauses for you to confirm the list**, then reads selectively (never every file) and builds `design.md` / `design.json`: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows.
-2. **Deployment topology.** Reads Dockerfiles, Kubernetes/OpenShift manifests, Helm, Kustomize, Terraform and similar, CI/CD pipelines and environment config. Maps each component to its artifact, deployable unit and runtime placement (replicas, probes, zones, shared infrastructure), including when the code, the chart and the environment values live in different repos. Writes `topology.md` / `topology.json`.
+1. **Design baseline.** Identifies the components from structure, **pauses for you to confirm the list**, then reads selectively (never every file) and builds `design.md` / `design.json`: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows. Before assigning work it inventories every executable entry point (mains, workers, bootstraps, launch scripts, service definitions, deployment tasks) so that each independently launched process becomes its own runtime component, even when several share a module or ZIP. Runtime infrastructure (databases, cache clusters, brokers, external services) appears as distinct nodes with evidence-cited edges, separate from shared code libraries, and diagrams are reconciled against the structured data.
+2. **Deployment topology.** Reads Dockerfiles, Kubernetes/OpenShift manifests, Helm, Kustomize, Terraform and similar, CI/CD pipelines and environment config. Maps each component to its artifact, deployable unit and runtime placement (replicas, probes, zones, shared infrastructure), including when the code, the chart and the environment values live in different repos. It also records, per unit, the multi-region/zone and CI/CD posture. Writes `topology.md` / `topology.json`.
 3. **FMEA.** For each component, critical flow and shared-infrastructure element, lists failure modes with causes, local and system effects, existing prevention and detection controls, and Severity / Occurrence / Detection ratings. Computes RPN (S x O x D) and flags anything with severity of 9 or more regardless of RPN. Proposes specific actions.
 4. **Report.** Renders `fmea-report.md` and `fmea.csv` from the saved data.
 
@@ -133,22 +134,51 @@ The skill does not read every file. The goal is to understand the architecture a
 
 The trade-off is that something buried in an unread file can be missed. Gaps are recorded, and the design notes which files and searches each conclusion rests on, so you can see how it was reached. This is not a substitute for a code review.
 
+## Runtimes, integration matrix, views and posture
+
+These outputs exist to make the analysis easy to review. All of them are generated from the structured data (`design.json`, `topology.json`), never maintained as separate prose, so they cannot silently drift from it.
+
+**Runtime IDs.** Every independently launched or configured process gets one unique runtime ID, taken from the entry point reconciliation table (entry point, owning module, artifacts, process/component ID, launch evidence, topology link, disposition). The same ID is used in the design, the topology, the matrix and the diagrams. IDs are never merged or silently renamed. Entry points that are libraries, test or tool only, non-production or unresolved are listed with their disposition, so none is silently absent.
+
+**Integration matrix** (in `design.md`, with a risk-focused subset in the report). One row per source runtime, target, channel and direction, with columns: source runtime ID, target (runtime or infrastructure ID), direction, protocol / queue / topic, purpose, evidence and status / confidence. Databases, brokers, caches, gateways and third-party systems are always distinct targets. Each row has one of four statuses:
+
+| Status | Meaning |
+| --- | --- |
+| `confirmed` | Both ends and the relationship are established by cited evidence (`repo/path:line`). |
+| `inferred` | Reasoned from cited indirect evidence. Labelled as inferred, with its premises, and never drawn as fact. |
+| `gap` | The relationship, or information needed to resolve it, is known to be unresolved (for example a topic with no consumer found in scope, or a call target whose config value is unavailable). |
+| `not-evidenced` | The inspected sources do not establish whether the relationship exists. Used only where something creates an expectation to check, never for arbitrary pairs. |
+
+**Focused inbound/outbound views** (Mermaid, in `design.md` and the report). Concise diagrams for the critical flows, the critical runtime roles (ingress, owners of critical state, sole producers or consumers on a critical channel, coordinators) and, in the report, the runtimes with material FMEA exposure. Each view records why it was selected, and flows that were left out are listed with a reason. There is no diagram per launcher: runtimes with the same role and identical edges can share one visual node, which lists every member's runtime ID, while the matrix keeps one row per runtime. Edges are labelled with direction and protocol or purpose. Confirmed edges are solid, inferred and gap edges are dashed and labelled, and `not-evidenced` relationships are listed but not drawn. Diagrams are limited to 12 nodes and 20 edges, with larger views split into numbered parts. Views record the hashes of the data they were generated from, and a mismatch forces regeneration.
+
+**Multi-region/zone and CI/CD posture** (in `topology.md`, per deployable unit). Each unit reports:
+
+- *Multi-region/zone*: known regions or placement, replication and failover evidence, and open questions. Multi-region support is never inferred from multiple hosts, replicas or environments.
+- *CI/CD*: pipeline or release definition references, where the artifact comes from, the deployment mechanism, rollout and rollback evidence, and any missing activation or health-check step.
+
+Posture uses `confirmed`, `gap` (a required or expected mapping or control is unresolved or missing in the available deployment model) or `not-evidenced` (the inspected material does not establish whether it exists). A unit's overall status is `gap` if any required part is a gap, otherwise `not-evidenced` if any part is, otherwise `confirmed`.
+
+**Partial output.** At any checkpoint the skill can emit partial matrices, diagrams and summaries, clearly labelled `PARTIAL` with the runtimes, flows or units still pending. A stage is never marked complete while required coverage is pending.
+
+A gap or not-evidenced status does not by itself create an FMEA row. The existing rule applies: where evidence is silent, ratings are conservative and marked `[assumed]`.
+
 ## Output files
 
 ```
 fmea/
   .fmea-state.json      run state and stage checkpoints
   .work/                scratch space for subagent work, deleted when stages finish
-  design.md / .json     design baseline (human-readable / structured)
+  design.md / .json     design baseline, integration matrix and entry point reconciliation (human-readable / structured)
   design-validation.md  only on a first run that bootstrapped from a hand-written doc
-  topology.md / .json   deployment topology (human-readable / structured)
+  topology.md / .json   deployment topology and posture (human-readable / structured)
+  views.json            focused-view selections and generated Mermaid, with the hashes they came from
   fmea-rows.json        failure modes, written incrementally
   fmea-report.md        the human-readable FMEA
   fmea.csv              the same failure modes, sortable
   CHANGELOG.md          what changed between runs
 ```
 
-The report contains: executive summary, system and topology overview, method and scales, priority table (by RPN, plus a separate list of severity 9 or 10 items), detail by component and flow, recommended actions, assumptions and gaps, and a change log.
+The report contains: executive summary, system and topology overview (focused views, the risk-focused part of the integration matrix and the posture summary), method and scales, priority table (by RPN, plus a separate list of severity 9 or 10 items), detail by component and flow, recommended actions, assumptions and gaps, and a change log.
 
 Nothing is committed or pushed unless you ask. Review `fmea/` and commit it yourself if you want it versioned.
 
@@ -159,6 +189,7 @@ State is saved in `fmea/.fmea-state.json` after every wave of work, with per-sta
 - **Interrupted run:** ask for the FMEA again. The skill reads the state, tells you where it got to, and carries on. At most one wave of work is lost.
 - **Code or deployment changed:** the skill diffs each repo against the recorded commit, maps changed files to components, re-analyses only those, and marks dependent topology links and FMEA rows stale so only they are redone. Changes are logged in `CHANGELOG.md`.
 - **Nothing changed:** it reuses everything and says so.
+- **Derived outputs:** if design interfaces or dependencies change, the integration matrix is re-projected, affected views are regenerated, and FMEA rows are marked stale for the items at both ends of a changed edge. If topology placement or posture changes, only the views for the affected unit are regenerated and the FMEA rows for its items are re-checked. Rows stay unchanged unless the new information changes a supported risk finding, and any such change is logged in `CHANGELOG.md`.
 
 ## If you already have a hand-written design doc
 
