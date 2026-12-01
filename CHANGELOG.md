@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4
+- Added a service-to-service and service-to-infrastructure **integration matrix** to `design.md` (and a risk-focused subset in the report), projected from structured data via a new `integration_edges[]` in `design.json`. Rows carry source runtime ID, target runtime or infrastructure ID, direction, protocol/queue/topic, purpose, evidence and status/confidence. Statuses: `confirmed`, `inferred`, `gap` (known unresolved) and `not-evidenced` (not established by the inspected sources). Subagent design returns now state counterpart, direction, protocol, channel and status per interface/dependency.
+- Added **focused inbound/outbound Mermaid views** for critical flows, critical runtime roles and material FMEA exposure, generated from `design.json`, `topology.json` and `integration_edges` into a new derived `views.json`, with recorded selection rationale, omitted flows, visual grouping that preserves every runtime ID, 12-node/20-edge limits with numbered parts, and `generated_from` hashes to detect drift.
+- Added **multi-region/zone and CI/CD posture** per deployable unit in `topology.json` and the topology summary, with statuses `confirmed`, `gap` or `not-evidenced`, and a rule not to infer multi-region support from multiple hosts, replicas or environments.
+- Extended the staleness cascade, stage completion gates (partial output is allowed and labelled `PARTIAL`; stages are not complete while required coverage is pending), the report structure, and added a consolidated validation checklist. Existing FMEA rows and CSV lines are unchanged unless new information changes a supported risk finding.
+
 ## 0.2.3
 - Entry point inventory and reconciliation before design slices are assigned: every `main()`, worker, custom bootstrap, `run-*.sh`, service definition, component registry and deployment task is inventoried across all in-scope repos.
 - Each independently launched or configured process is its own runtime component, even when it shares a module, artifact or ZIP with other processes.
