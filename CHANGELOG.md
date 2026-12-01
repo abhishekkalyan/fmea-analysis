@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+- Entry point inventory and reconciliation before design slices are assigned: every `main()`, worker, custom bootstrap, `run-*.sh`, service definition, component registry and deployment task is inventoried across all in-scope repos.
+- Each independently launched or configured process is its own runtime component, even when it shares a module, artifact or ZIP with other processes.
+- External dependency artifacts with application-like names are treated as candidates to investigate (source, callers, interfaces, IDs, queues, ports, launchers, deployment references), with `[gap]` where source or mapping is unavailable.
+- A reconciliation table (entry point, owning module, artifacts, process/component ID, launch/config evidence, topology link, disposition) is kept in `design.json` and `design.md` and shown in the component confirmation step.
+- The design and topology cross-cutting passes check every production-looking entry point; neither stage can complete until each maps to a runtime component and topology unit or has an explicit disposition (library, test/tool-only, non-production, unresolved gap).
+
 ## 0.2.2
 - The skill prints its version as the first line of every run, and records it in the state file and the headers of the design, topology and report. On resume or re-run it compares versions and flags a difference instead of silently mixing outputs.
 - Added `scripts/check-version.py` to keep the version consistent across files at release time.
