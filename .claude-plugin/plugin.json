@@ -1,7 +1,7 @@
 {
   "name": "fmea-analysis",
   "description": "Run an evidence-based FMEA on an application from its source repo(s): builds a design doc, maps deployment topology, and produces a human-readable FMEA report. Resumable, with subagent fan-out.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": {
     "name": "Abhishek Kalyan",
     "url": "https://github.com/abhishekkalyan"

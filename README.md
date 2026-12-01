@@ -4,7 +4,7 @@ A Claude skill that runs an evidence-based **FMEA (Failure Mode and Effects Anal
 
 Point it at a mono repo or a set of repos. It reads the code, writes a design document if none exists, reads your deployment scripts to work out how the components are actually deployed, then produces a human-readable FMEA report with ranked risks and recommended actions.
 
-> Status: v0.1.0. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
+> Status: v0.2.0. The skill has been written and reviewed but not yet run against a real application. Expect to tune it on your first run.
 
 ## Contents
 
@@ -12,6 +12,7 @@ Point it at a mono repo or a set of repos. It reads the code, writes a design do
 - [How it works](#how-it-works)
 - [Install](#install)
 - [How to use it](#how-to-use-it)
+- [Reading strategy](#reading-strategy)
 - [Output files](#output-files)
 - [Resuming and re-running](#resuming-and-re-running)
 - [If you already have a hand-written design doc](#if-you-already-have-a-hand-written-design-doc)
@@ -42,7 +43,7 @@ Four stages. Each one saves its result to disk before the next depends on it.
  deploy scripts ► 2. Deployment topology┘
 ```
 
-1. **Design baseline.** Builds `design.md` / `design.json` from the code: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows.
+1. **Design baseline.** Identifies the components from structure, **pauses for you to confirm the list**, then reads selectively (never every file) and builds `design.md` / `design.json`: components, interfaces, data stores, external dependencies, resilience behaviour in code (timeouts, retries, idempotency, circuit breakers, health checks, rehydration logic), observability and key end-to-end flows.
 2. **Deployment topology.** Reads Dockerfiles, Kubernetes/OpenShift manifests, Helm, Kustomize, Terraform and similar, CI/CD pipelines and environment config. Maps each component to its artifact, deployable unit and runtime placement (replicas, probes, zones, shared infrastructure), including when the code, the chart and the environment values live in different repos. Writes `topology.md` / `topology.json`.
 3. **FMEA.** For each component, critical flow and shared-infrastructure element, lists failure modes with causes, local and system effects, existing prevention and detection controls, and Severity / Occurrence / Detection ratings. Computes RPN (S x O x D) and flags anything with severity of 9 or more regardless of RPN. Proposes specific actions.
 4. **Report.** Renders `fmea-report.md` and `fmea.csv` from the saved data.
@@ -117,6 +118,20 @@ Run the FMEA with the economy cost profile.
 ```
 
 The skill asks only for things it cannot find: which repos are in scope, where the output should go (default `fmea/` in the primary repo), the scope boundary, and your critical business flows if they are not obvious from the code. State your critical flows up front if you can, because severity ratings are anchored to them.
+
+**It pauses once for you to confirm the components.** Before any deep analysis it shows the components it identified (name, paths, type, whether separately deployable, purpose, confidence), the external and shared infrastructure it found, and any mismatches such as a chart with no matching code. Reply with corrections (rename, merge, split, add, remove, out of scope) or confirm. On re-runs it only asks again if the component list changed, and then only about the difference. In unattended runs it proceeds on its best judgement and marks the result as unconfirmed.
+
+## Reading strategy
+
+The skill does not read every file. The goal is to understand the architecture and its failure behaviour, not to review every line.
+
+1. **Structure first.** Directory tree, build and module files, READMEs and entry points identify the components. Generated code, vendored dependencies, build output, lockfiles, test data and assets are skipped.
+2. **Search for the seams.** Targeted searches find where each component talks to the outside (APIs, queues, databases, caches, config) and where resilience is handled (timeouts, retries, circuit breakers, idempotency, health checks, shutdown, startup).
+3. **Read the hotspots** those searches point to, plus a couple of representative files per component as a sanity check.
+4. **Budget.** Roughly 15 to 25 files per component. If the evidence is still thin it records a gap instead of reading more, and may ask whether to go deeper on a critical component.
+5. **The FMEA works from the saved design and topology**, not from the source. It reopens code only to verify a specific citation.
+
+The trade-off is that something buried in an unread file can be missed. Gaps are recorded, and the design notes which files and searches each conclusion rests on, so you can see how it was reached. This is not a substitute for a code review.
 
 ## Output files
 

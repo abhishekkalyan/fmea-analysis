@@ -46,6 +46,7 @@ Every stage persists its result to disk before anything depends on it, so an int
   "repos": { "<name>": { "path_or_url": "...", "commit_sha": "...", "analysed_at": "..." } },
   "bootstrap": { "source_doc": "<path or null>", "validated_at": "..." },
   "components": { "<name>": { "paths": ["..."], "content_hash": "..." } },
+  "component_confirmation": { "status": "pending|confirmed|unconfirmed", "confirmed_at": "...", "overrides": [] },
   "stages": {
     "design":   { "status": "not_started|in_progress|complete|stale", "inputs": {}, "outputs": ["design.md", "design.json"], "progress": {"done": [], "pending": [], "failed": []}, "wave": 0, "cross_cutting_done": false, "started_at": "...", "completed_at": "..." },
     "topology": { "same shape, plus substeps: {\"discovery\": status, \"linking\": status}; inputs are deploy-file hashes and the design hash" },
@@ -76,7 +77,7 @@ The main session (you) is the coordinator for every stage. Use subagents (the Ag
 4. Retry each failed item once (escalating the model tier, see below, and sharpening the prompt); if it fails again, record a `[gap]` for it and continue.
 
 **Slices: each subagent gets only its own slice, never the whole design.** Before launching, write a slice file `fmea/.work/<stage>/<item-id>.slice.json` and give the subagent its path (also paste the key fields in the prompt). A slice contains:
-- *Design item*: the component's name, its repo paths, a **component index** (one line per other component: name, purpose, paths; no detail), and the return schema.
+- *Design item*: the component's name, its repo paths, its Tier 1 hotspot file list and read budget (see "Reading strategy"), a **component index** (one line per other component: name, purpose, paths; no detail), and the return schema.
 - *Topology discovery item*: the deploy unit's files and repo paths to read, a one-line index of components and shared infra, and the return schema. It does not need the design detail.
 - *FMEA item*: that item's `design.json` entry, its `topology.json` entry, one-line summaries of directly connected items (the components it calls, the stores and brokers it uses, how they are deployed), the rating scales, the failure-mode prompts, and the return schema.
 If a subagent needs more, it says so in its return (`needs: [...]`) rather than loading everything; the main session decides whether to widen the slice and retry.
@@ -128,9 +129,43 @@ Set the Agent tool's `model` parameter per subagent task. Defaults by cost profi
    d. Record `bootstrap: {source_doc, validated_at}` in the state file. From this point the hand-written doc is **not relied on**: later runs follow Case B only and never read it. Only re-validate it if the user explicitly asks.
    Never modify or overwrite the hand-written doc.
 
-### Building the design
+### Step 1: Identify components and get the user's confirmation (a gate)
 
-First do a quick inventory pass yourself to list components and build the component index; then fan out one subagent per component in waves (see "Fan-out with subagents"). Capture:
+Do this in the main session, from structure only (see "Reading strategy"), before any deep analysis. The goal is to understand the architecture, not to review every file.
+
+1. **Collect signals, strongest first**:
+   - *Deployable units*: Dockerfiles, Helm charts, Kubernetes manifests, docker-compose services, CI build targets. Each is almost certainly a component.
+   - *Build and module definitions*: Maven/Gradle modules, `go.work`, npm/pnpm workspaces, Cargo workspaces, `.csproj`, Python packages, Bazel targets.
+   - *Entry points*: mains, server bootstraps, queue consumers, schedulers, CLIs. Each is a process that can start, stop and fail on its own.
+   - *Directory structure* (`services/`, `apps/`, `modules/`, `packages/`, `libs/`): supporting evidence only.
+   - *Dependency direction* between modules, from imports and build dependencies.
+2. **Group into components.** For each: name, paths, one-line purpose, type (service, worker, batch job, UI, shared library, infrastructure), separately deployable (yes/no), confidence (high/medium/low), and the signals that support it. Rules:
+   - A deployable unit is a component.
+   - A shared library is a component only if several others depend on it and it holds behaviour that matters (client wrapper, messaging layer, auth); otherwise fold it into its consumers.
+   - In a modular monolith with one deployable, the components are the logical modules (failure behaviour still differs per module); the topology will show they deploy together.
+   - If there are more than roughly 15 to 20 components, merge by domain so the FMEA stays readable.
+3. **List external and shared infrastructure** the components depend on (databases, caches, brokers, third-party APIs, identity providers, file/object stores), from the seam search and deploy files.
+4. **Flag mismatches** instead of silently merging: a chart or deployable with no matching code, code with no deployment, large source folders not assigned to any component, and anything you are unsure how to group.
+5. **PAUSE. Present the list to the user and ask for confirmation before proceeding.** Show a table (name, paths, type, deployable, purpose, confidence), the external/shared infrastructure list, the mismatches and your proposed merges. Ask them to confirm, or to rename, merge, split, add, remove or mark components out of scope. Use the interactive question tool if one is available, otherwise ask in plain text, and **stop and wait for the answer**. Do not read components in depth, launch subagents or start topology linking until it is confirmed. Apply the corrections; show the list again only if the changes were large.
+6. Record the result in the state file under `component_confirmation` (`status: confirmed`, `confirmed_at`, `overrides`) and in `design.json`.
+7. **Re-runs** (Case B): do not ask again unless the component list has changed (a new, removed or renamed component, or changed boundaries). Then show only the delta and ask for confirmation of that.
+8. **If nobody can answer** (a scheduled or otherwise unattended run), proceed on your best judgement, record `status: unconfirmed`, and state this prominently in the design and the report.
+
+### Reading strategy (applies to every stage)
+
+The goal is to understand design and failure behaviour. **Never read every file.** Read in tiers and stop when the evidence is sufficient.
+
+- **Tier 0, structure.** Directory tree, build/module files, READMEs, entry points. Used to identify components. **Exclude by default**: generated code, vendored/third-party dependencies, build output, lockfiles, test fixtures and data, binary and asset files, and migration bodies (read only their names and the latest one when schema matters). Respect `.gitignore`.
+- **Tier 1, seams by search, not by reading.** Use grep/glob to locate, per component: inbound interfaces (routes, controllers, gRPC services, handlers), outbound calls (HTTP/gRPC clients), message producers and consumers, database/cache/object-store access, configuration and flags (environment variables, config files, secrets), and **resilience patterns** (`timeout`, `retry`, `backoff`, `circuit`, `idempotent`/idempotency keys, `health`/`ready`/`live`, `shutdown`/`SIGTERM`, `rate limit`, queue/buffer bounds, startup/rehydration/warm-up). The output is a short list of relevant file locations per component.
+- **Tier 2, hotspots.** Read the files Tier 1 points to: the integration layer, the main processing path, startup and shutdown, error handling. Skip pure business logic, DTOs, models and utilities unless a hotspot depends on them.
+- **Tier 3, sampling.** Read two or three representative files per component to check that the picture from searches matches the code.
+- **Budget**: roughly 15 to 25 files read in depth per component. When the budget is reached and evidence is still thin, record a `[gap]` rather than reading more; if a component is critical, tell the user and ask whether to go deeper on it.
+- **Traceability**: record per component in `design.json` the files read, the searches run and any `[gap]`s, so the user can see how the conclusions were reached.
+- **Later stages do not re-survey source.** Topology and FMEA work from `design.json` and `topology.json`; reopen source only to verify a cited location or answer a specific question. Topology discovery follows the same tiers for deploy repos (list files, search for the keys that matter, read only the relevant manifests, values and templates).
+
+### Building the design (after components are confirmed)
+
+Fan out one subagent per confirmed component in waves (see "Fan-out with subagents"), passing it its Tier 1 hotspot list and the read budget. Capture:
 
 - **Inventory**: languages, build system, modules/packages, entry points (mains, servers, consumers, cron/batch jobs, CLIs).
 - **Components**: purpose, owner paths, runtime type (service, worker, library, job, UI), and which are separately deployable.
@@ -156,7 +191,7 @@ Two substeps, tracked separately in the state file.
 
 ## Stage 3: FMEA
 
-Items start as soon as their dependencies are met (see "Pipelining across stages"); the cross-cutting and calibration pass starts only when all items are done. Fan out per item in waves; append failure modes to `fmea-rows.json` after each wave so an interrupted run resumes from the last completed wave.
+Work from `design.json` and `topology.json`; do not re-survey the source (see "Reading strategy"). Items start as soon as their dependencies are met (see "Pipelining across stages"); the cross-cutting and calibration pass starts only when all items are done. Fan out per item in waves; append failure modes to `fmea-rows.json` after each wave so an interrupted run resumes from the last completed wave.
 
 1. **Define items** to analyse: each component and each critical interface/flow from the design, plus each shared infrastructure element from the topology.
 2. **Failure modes**: for each item, enumerate plausible modes grounded in the code and topology. Use these prompts: dependency unavailable, slow or partial response; timeout missing or too long; retry storms; duplicate, lost or out-of-order messages; non-idempotent operations replayed; partial failure across stores; stale or inconsistent cache; unbounded queue/memory/connection growth; resource exhaustion; poison messages; bad config, flag or secret; expired certificate or credential; slow start or state rehydration after restart or failover; single replica or single zone; split brain; rollout or rollback incompatibility (schema, API, message format); noisy neighbour on shared infrastructure; region/zone loss; backup/restore failure; observability blind spot; human or operational error.
